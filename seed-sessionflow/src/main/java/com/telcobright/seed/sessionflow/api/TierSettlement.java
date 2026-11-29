@@ -26,6 +26,15 @@ public record TierSettlement(int levelIndex, BigDecimal reserved, BigDecimal cha
         return new TierSettlement(level.getLevelIndex(), reserved, charged, reserved.subtract(charged), balanceAfter, true, null);
     }
 
+    /**
+     * I324 · The ledger took it, by what the tier's OPEN ROW held ({@code held}): {@code charged} stays, the rest of the row went back
+     * (negative = the session outran what the row held). A ledger that keeps a row per tier settles by it — the row and the account move
+     * in one record, the tier's own total is only what the session believes it holds.
+     */
+    public static TierSettlement ofTheRow(LevelAdmission level, BigDecimal held, BigDecimal charged, BigDecimal balanceAfter) {
+        return new TierSettlement(level.getLevelIndex(), held, charged, held.subtract(charged), balanceAfter, true, null);
+    }
+
     /** The ledger did not take it: nothing moved, the difference is owed. */
     public static TierSettlement owed(LevelAdmission level, BigDecimal charged, String why) {
         return new TierSettlement(level.getLevelIndex(), reservedOf(level), charged, BigDecimal.ZERO, null, false, why);

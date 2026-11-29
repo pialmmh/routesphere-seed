@@ -120,7 +120,12 @@ final class SwitchUnit implements LedgerUnit {
         return Optional.of(took);
     }
 
-    /** {@code returnBalance} 211–265 as {@code settleAgainstReserve} applies it: the reserved less the charged back, either way; the row dies. */
+    /**
+     * {@code returnBalance} 211–265 as {@code settleAgainstReserve} applies it, by the ROW (I324): what the tier's open row holds less the
+     * charged goes back, either way; the row dies. The row and the account move in ONE record at every hold, so the row says what the account
+     * paid under this tier's reference — whatever the session believes it holds: a window the ledger took while its answer was lost is in the
+     * row, a hold lost with its record is not.
+     */
     @Override
     public TierSettlement settle(LevelAdmission level, BigDecimal charged) {
         String tier = level.getDebitReference();
@@ -132,14 +137,17 @@ final class SwitchUnit implements LedgerUnit {
         holdTheLockOf(db, accountId, Books.RESERVE, tier);
         PackageAccountReserve row = books.reserveRow(work, db, tier);
         if (row == null) return nothingOpen(level, tier, charged);
-        BigDecimal toReturn = TierSettlement.reservedOf(level).subtract(charged);
-        noteADisagreement(level, row, tier);
+        BigDecimal held = heldByTheRow(level, row);
+        BigDecimal toReturn = held.subtract(charged);
         PackageAccount live = heldAccount(db, accountId, level);
         BigDecimal after = Books.balanceOf(live).add(toReturn);
         books.moveBalance(work, db, live, after, toReturn);
         books.deleteReserveRow(work, db, tier);
-        TierSettlement settled = TierSettlement.of(level, charged, after);
-        afterTheRecord.add(() -> answers.close(tier, settled));
+        TierSettlement settled = TierSettlement.ofTheRow(level, held, charged, after);
+        afterTheRecord.add(() -> {
+            answers.close(tier, settled);
+            sayTheRowSettled(level, held, tier, accountId, db);
+        });
         return settled;
     }
 
@@ -256,12 +264,25 @@ final class SwitchUnit implements LedgerUnit {
         return Optional.empty();
     }
 
-    /** The base's facts and the row's should agree; when they do not, the base's rule the money and the difference is said once. */
-    private static void noteADisagreement(LevelAdmission level, PackageAccountReserve row, String tier) {
-        BigDecimal held = row.getReserveUnit() == null ? BigDecimal.ZERO : row.getReserveUnit();
-        if (held.compareTo(TierSettlement.reservedOf(level)) != 0) {
-            log.warn("{} | the reserve row holds {} but the tier reserved {}: the tier's total settles", LogText.clean(tier), held, TierSettlement.reservedOf(level));
-        }
+    /**
+     * I324 · What the settlement counts as held: the ROW's amount. Equal to the tier's own total by value (every session but a faulted one):
+     * the tier's own number, so the record's digits are the ones they always were — a row read back from its store may carry another scale.
+     */
+    private static BigDecimal heldByTheRow(LevelAdmission level, PackageAccountReserve row) {
+        BigDecimal held = row.getReserveUnit() == null ? BigDecimal.ZERO : row.getReserveUnit(), believed = TierSettlement.reservedOf(level);
+        return held.compareTo(believed) == 0 ? believed : held;
+    }
+
+    /**
+     * I324 · The row and the tier's own total should agree; when they do not, the ROW ruled the money and it is said once, after the record,
+     * with the account and its schema — a renewal the ledger took while its answer was lost, one window held twice, a hold lost with its
+     * record: each such session is this ONE line, so they can be counted.
+     */
+    private static void sayTheRowSettled(LevelAdmission level, BigDecimal held, String tier, long accountId, String db) {
+        BigDecimal believed = TierSettlement.reservedOf(level);
+        if (held.compareTo(believed) == 0) return;
+        log.warn("{} | the reserve row holds {} but the tier reserved {}: the row settles (account {} of {}: {} {} than the tier's total would give back)",
+            LogText.clean(tier), held, believed, accountId, db, held.subtract(believed).abs(), held.compareTo(believed) > 0 ? "more" : "less");
     }
 
     /** No row is open under the tier: it was settled, released or reaped before. Nothing moves; the base is told it is owed, in words. */

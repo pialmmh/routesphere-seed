@@ -49,7 +49,7 @@ public final class MemLedgerPort implements LedgerPort, LiveBalance {
     private final Books books;
     private final AccountLocks locks;
     private final Answers answers = new Answers();
-    /** ARCH-0119 road 1 · A hold and a settle as ONE call each; null = the ledger is in the process or its one-call road is off. */
+    /** ARCH-0119 road 1 · A hold as ONE call (a settle reads the hold's row: I324); null = the ledger is in the process or its one-call road is off. */
     private final OneCallMoves oneCall;
     private final Purchases purchases;
     private final CatalogIndex catalog;
@@ -97,12 +97,9 @@ public final class MemLedgerPort implements LedgerPort, LiveBalance {
         return oneMove("hold " + amount + " under " + reference, u -> u.reserve(level, amount, reference, Long.MAX_VALUE));
     }
 
+    /** I324 · Always the unit: the settlement gives back what the hold's ROW holds less the charged, and only the unit reads the row. */
     @Override
     public TierSettlement settle(LevelAdmission level, BigDecimal charged) {
-        if (oneCall != null) {
-            OneCallMoves.Made<TierSettlement> made = oneCall.settle(level, charged);
-            if (made.here()) return made.value();
-        }
         return oneMove("settle " + level.getDebitReference(), u -> u.settle(level, charged));
     }
 

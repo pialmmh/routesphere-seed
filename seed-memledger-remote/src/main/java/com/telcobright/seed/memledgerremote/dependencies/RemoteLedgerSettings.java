@@ -6,7 +6,7 @@ package com.telcobright.seed.memledgerremote.dependencies;
  * (the NAME of the environment variable holding the bearer — the value is read once at the start by the source and never held here),
  * and (ARCH-0119) the lock road's words, {@link LockRoad}: {@code lock-road} ({@code "on"} | {@code "off"}; off unless said),
  * {@code lock-lease-ms}, {@code lock-wait-ms} and {@code lock-queue-max}; and the one-call road's word, {@code one-call-moves}
- * ({@code "on"} | {@code "off"}; off unless said): a hold and a settle are then ONE call each.
+ * ({@code "on"} | {@code "off"}; off unless said): a hold is then ONE call (a settle stays the unit's: it reads the hold's row, I324).
  */
 public record RemoteLedgerSettings(String address, long deadlineMs, String tokenVar, LockRoad lockRoad, boolean oneCallMoves) {
 

@@ -4,7 +4,6 @@ import com.telcobright.rtc.domainmodel.LevelAdmission;
 import com.telcobright.rtc.domainmodel.mysqlentity.PackageAccount;
 import com.telcobright.rtc.domainmodel.mysqlentity.PackageAccountReserve;
 import com.telcobright.seed.sessionflow.api.LogText;
-import com.telcobright.seed.sessionflow.api.TierSettlement;
 import com.telcobright.seed.sessionflow.spi.LedgerPort.LedgerFault;
 import com.telcobright.seed.sessionflow.spi.LedgerPort.LedgerRefusal;
 import com.telcobright.seed.sessionflow.spi.LedgerPort.Reservation;
@@ -24,22 +23,26 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * ARCH-0119 road 1 in the engine · A hold and a settle as ONE call each: the ledger reads the account, checks it and writes — the engine
- * reads nothing first, holds no lock of its own and none across the wire. What {@link SwitchUnit#reserve} and {@link SwitchUnit#settle}
- * do with a read, a comparison and staged rows is SAID here as changes and guards, and the answer's rows give the same result:
+ * ARCH-0119 road 1 in the engine · A hold as ONE call: the ledger reads the account, checks it and writes — the engine reads nothing
+ * first, holds no lock of its own and none across the wire. What {@link SwitchUnit#reserve} does with a read, a comparison and staged
+ * rows is SAID here as changes and guards, and the answer's rows give the same result:
  *
  * <ul>
  *   <li><b>hold</b> — the account: balanceBefore takes the balance, the balance loses the amount, lastAmount is minus the amount, and
  *       the balance must still be 0 or more; the hold's row grows by the amount, or is opened with it. Short of balance is the
  *       ledger's guard: refused, nothing written — the same {@code Optional.empty()}.</li>
- *   <li><b>settle</b> — the hold's row is deleted and the account takes back (the tier's reserved − the charged). No row open = the
- *       ledger's guard on the delete: the same "nothing open, owed" answer.</li>
  * </ul>
  *
  * <p>A verb this road cannot say exactly is NOT made here ({@link Made#elsewhere}) and the unit makes it as always: a hold of nothing,
  * a level that carries no planned account (the hold's row needs its purchase and unit), an account that changed its purchase since
- * the plan. Release, refund and a charge that keeps a charge row need a value of ANOTHER row (the hold's amount, the balance for the
- * charge row): they stay the unit's. Not said here: the settle's WARN when the hold's row and the tier disagree (the row is not read).
+ * the plan. Settle, release, refund and a charge that keeps a charge row need a value of ANOTHER row (the hold's amount, the balance
+ * for the charge row): they stay the unit's.
+ *
+ * <p>I324 · The settle was a call of this road until it was found to give back (the tier's own total − the charged) without reading the
+ * hold's row: a renewal the ledger took while its answer was lost stayed out of the account for good, and nothing said so. The rule is
+ * the ROW's amount ({@link SwitchUnit#settle}), and this wire cannot say it in one call — a change cannot take a value of another row,
+ * a batch names each row once, a DELETE takes no guard. It comes back here the day the ledger judges a guard on the row it deletes and
+ * answers that row: a settle guarded "the row holds the tier's total" is then one call for every session but a faulted one.
  *
  * <p>Busy rows are the busy fault ({@link LedgerFault#busy()}): nothing written, the same call may be made again.
  */
@@ -101,40 +104,6 @@ final class OneCallMoves {
                 if (!Objects.equals(live.getIdpackagePurchase(), planned.getIdpackagePurchase())) return Made.elsewhere();   // the account moved to another purchase since the plan: the unit reads it
                 if (log.isDebugEnabled()) log.debug("{} | account {} of {} cannot fund {} {}: balance {}", LogText.clean(reference), accountId, db, amount, level.getUom(), Books.balanceOf(live));
                 return Made.here(Optional.empty());
-            }
-            case BUSY -> throw busy(what, answer);
-            default -> throw refusedInWords(what, answer);
-        }
-    }
-
-    // ── the settle ──────────────────────────────────────────────────────────
-
-    Made<TierSettlement> settle(LevelAdmission level, BigDecimal charged) {
-        String tier = level.getDebitReference();
-        if (tier == null) return Made.here(TierSettlement.nothing(level.getLevelIndex()));
-        TierSettlement done = answers.closedTier(tier);
-        if (done != null) return Made.here(done);
-        long accountId = SwitchUnit.accountOf(level);
-        String db = level.getDbName();
-        BigDecimal toReturn = TierSettlement.reservedOf(level).subtract(charged);
-        Patch patch = new Patch("SEED_" + UUID.randomUUID(), List.of(
-            Entry.delete(db, Books.RESERVE, tier),                                // judged first: no hold open = nothing moves
-            Entry.change(db, Books.ACCOUNT, accountId,
-                List.of(Change.copy("balanceBefore", "balanceAfter"), Change.add("balanceAfter", toReturn), Change.set("lastAmount", toReturn)), List.of())));
-        String what = "settle " + tier;
-        Answer answer = asked(what, patch);
-        switch (answer.outcome()) {
-            case APPLIED -> {
-                PackageAccount after = answer.rowAfter(2);
-                if (after == null) throw new LedgerFault("the ledger applied " + what + " and answered no account row: its result is not known here");
-                TierSettlement settled = TierSettlement.of(level, charged, after.getBalanceAfter());
-                answers.close(tier, settled);
-                return Made.here(settled);
-            }
-            case GUARD -> {
-                if (answer.failedEntry() == 1) return Made.here(SwitchUnit.nothingOpen(level, tier, charged));
-                if (answer.failedEntry() == 2 && answer.failedRow() == null) throw accountNotHeld(db, accountId, level);
-                throw refusedInWords(what, answer);
             }
             case BUSY -> throw busy(what, answer);
             default -> throw refusedInWords(what, answer);
