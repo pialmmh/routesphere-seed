@@ -66,6 +66,11 @@ public final class PerRootLedger implements LedgerPort, AutoCloseable {
 
     @Override public Optional<List<com.telcobright.rtc.domainmodel.mysqlentity.PackageAccount>> accountsOf(LevelAdmission buyer) { return ledgerOf(buyer).accountsOf(buyer); }
 
+    /** I310 · The root's ledger reads the named accounts by their keys (a wrapper that kept the SPI's default would read the buyer's whole list). */
+    @Override public Optional<List<com.telcobright.rtc.domainmodel.mysqlentity.PackageAccount>> accountsNamed(LevelAdmission buyer, List<Long> accountIds) {
+        return ledgerOf(buyer).accountsNamed(buyer, accountIds);
+    }
+
     /** I266 · The root's ledger merges (a wrapper that kept the SPI's default would answer "nothing new" for every root). */
     @Override public NewRows mergeIfUnknown(LevelAdmission tier, long accountId) { return ledgerOf(tier).mergeIfUnknown(tier, accountId); }
 

@@ -103,6 +103,11 @@ public final class OwnedMemLedgerPort implements LedgerPort, LiveBalance, AutoCl
 
     @Override public Optional<List<com.telcobright.rtc.domainmodel.mysqlentity.PackageAccount>> accountsOf(LevelAdmission buyer) { return shared(() -> port.accountsOf(buyer)); }
 
+    /** I310 · The accounts a lane named, under the gate like every read. */
+    @Override public Optional<List<com.telcobright.rtc.domainmodel.mysqlentity.PackageAccount>> accountsNamed(LevelAdmission buyer, List<Long> accountIds) {
+        return shared(() -> port.accountsNamed(buyer, accountIds));
+    }
+
     /**
      * I266 · An account a lane named that the cache may not hold yet (the BSS's purchase, written by another client after the partner's
      * first admission made its index): held → {@link NewRows#KNOWN}, nothing merged ({@link MemLedgerPort#mergeIfUnknown}). Not held → the

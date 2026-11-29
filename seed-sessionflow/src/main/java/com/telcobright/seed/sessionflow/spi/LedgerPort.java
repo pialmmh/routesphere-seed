@@ -148,6 +148,18 @@ public interface LedgerPort {
     default Optional<java.util.List<com.telcobright.rtc.domainmodel.mysqlentity.PackageAccount>> accountsOf(LevelAdmission buyer) { return Optional.empty(); }
 
     /**
+     * I310 · The buyer's accounts among {@code accountIds} — the ones a lane NAMED for this request — as THIS ledger holds them, each with its
+     * purchase's expiry: in the given order, each once, and only accounts of the buyer's own ACTIVE purchases. Read by their keys: as many
+     * reads as ids named, never the buyer's whole list ({@link #accountsOf}), and no index of a tier is made or asked. An id this ledger does
+     * not hold is left out ({@link #mergeIfUnknown} asks for it). Empty = this ledger cannot say (it caches no purchases): the tree's. A
+     * ledger that wraps another passes it on. Default: the buyer's list, filtered — right, and as long as the buyer's history; said ONCE per
+     * class at WARN when it reads such a list, so a forgotten wrapper shows in the first journey's log.
+     */
+    default Optional<java.util.List<com.telcobright.rtc.domainmodel.mysqlentity.PackageAccount>> accountsNamed(LevelAdmission buyer, java.util.List<Long> accountIds) {
+        return com.telcobright.seed.sessionflow.internal.NamedFromTheList.of(this, buyer, accountIds);
+    }
+
+    /**
      * I266 · Is the account {@code accountId} that a lane named for the tier (its schema: {@code tier.getDbName()}) in THIS ledger's cache?
      * A ledger that caches rows other clients write (the switch ledger: the BSS's purchases) and does not hold it merges the rows written
      * since its last look, once (the same merge as a tree's reload, {@link #treeReloaded}), and answers whether it holds the account now. A

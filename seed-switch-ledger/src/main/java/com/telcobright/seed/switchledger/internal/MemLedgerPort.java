@@ -149,6 +149,10 @@ public final class MemLedgerPort implements LedgerPort, LiveBalance {
     @Override
     public Optional<java.util.List<PackageAccount>> accountsOf(LevelAdmission buyer) { return purchases.accountsOf(buyer); }
 
+    /** I310 · The accounts a lane named, read by their keys: no list, no index. */
+    @Override
+    public Optional<java.util.List<PackageAccount>> accountsNamed(LevelAdmission buyer, java.util.List<Long> accountIds) { return purchases.accountsNamed(buyer, accountIds); }
+
     @Override
     public Optional<java.util.List<Purchase>> purchasesOf(LevelAdmission buyer) { return purchases.purchasesOf(buyer); }
 

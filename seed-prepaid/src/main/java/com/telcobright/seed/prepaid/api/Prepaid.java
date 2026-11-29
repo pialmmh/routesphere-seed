@@ -84,6 +84,18 @@ public final class Prepaid<C extends RoutesphereContext> implements MoneyRules<C
     public interface PayableAccounts<C> { List<PackageAccount> narrow(C ctx, PayingTier tier, List<PackageAccount> fundable); }
 
     /**
+     * I310 (A-0280; N for S6, 2026-11-29) · (ctx, tier) → the ids of the accounts THIS request may pay, best first, NAMED by a lane that knows
+     * them — the WiFi: the account of the purchase the device tapped — WITHOUT the rule's list: the walk reads the named accounts by their
+     * keys, so a tap's ledger reads are bounded by the ids named and never by the payer's history. What a named account must be does not
+     * change: of the payer's own ACTIVE purchase, unexpired, of the lane's units; an id that is none of these is dropped (said once per
+     * lane), an id the ledger does not hold costs ONE merge ({@code LedgerPort.mergeIfUnknown}, I266). EMPTY AND NULL BOTH = none pays (the
+     * no-balance cause, no ledger call): a lane that cannot name never falls back to the list — the list's road is the rule not given. Asked
+     * once per PAYING TIER. A lane gives this OR {@link PayableAccounts}, never both: one answer, one meaning.
+     */
+    @FunctionalInterface
+    public interface NamedAccounts<C> { List<Long> idsOf(C ctx, PayingTier tier); }
+
+    /**
      * S5b (X1; the WiFi architect's ruling 2026-11-24) · (ctx, tier) → does THIS tier charge this request? false = "not charged here": the
      * tier takes the free road the lane's answers take for a tier rated free — walked and recorded at zero, nothing held, never refused for
      * want of an account, {@link PayableAccounts} not asked for it; its renewals hold nothing and the end settles nothing. The WiFi: only the
@@ -154,6 +166,7 @@ public final class Prepaid<C extends RoutesphereContext> implements MoneyRules<C
         private Function<C, Integer> serviceGroup;
         private PayableAccounts<C> payableAccounts;
         private TierCharge<C> tierCharge;
+        private NamedAccounts<C> namedAccounts;
         private boolean sealed;
 
         private Builder(String name) {
@@ -228,6 +241,12 @@ public final class Prepaid<C extends RoutesphereContext> implements MoneyRules<C
          */
         public Builder<C> payableAccounts(PayableAccounts<C> v) { open(); this.payableAccounts = Objects.requireNonNull(v, "payableAccounts"); return this; }
         /**
+         * I310 · The ids of the accounts this request may pay ({@link NamedAccounts}): read by their keys, no list made. Not with
+         * {@link #payableAccounts} (that narrows the list this one does not make), and not with {@link #productKeys} (the catalog the keys are
+         * matched on is made of whole tables). Not given: the rule's list, as before.
+         */
+        public Builder<C> namedAccounts(NamedAccounts<C> v) { open(); this.namedAccounts = Objects.requireNonNull(v, "namedAccounts"); return this; }
+        /**
          * S5b · Does THIS tier charge this request ({@link TierCharge})? false = the free road: walked and recorded at zero, nothing held.
          * Not given: every tier charges (the walk of every lane before S5b).
          */
@@ -237,11 +256,21 @@ public final class Prepaid<C extends RoutesphereContext> implements MoneyRules<C
         public Prepaid<C> build(RoutesphereKit kit) {
             Objects.requireNonNull(kit, "kit");
             refuseAMissingPart();
+            refusePartsThatDisagree();
             refuseADisagreeingCadence(kit);
             sealed = true;
             Function<C, Final> end = finalize != null ? finalize : ctx -> Final.nothing();     // a charge-now lane: the charge stands
             return new Prepaid<>(kit, new PrepaidRules<>(name, admission, window, firstRenewal, rate, end, accounts, noBalanceCause, reference, units, productKeys, itemRate, serviceGroup,
-                payableAccounts, tierCharge));
+                payableAccounts, tierCharge, namedAccounts));
+        }
+
+        /** I310 · The parts that cannot stand beside each other, in words. */
+        private void refusePartsThatDisagree() {
+            if (namedAccounts == null) return;
+            if (payableAccounts != null) throw new IllegalStateException("[" + name + "] the Prepaid has namedAccounts AND payableAccounts: the first names the accounts"
+                + " without the rule's list, the second narrows that list — give one");
+            if (productKeys != null) throw new IllegalStateException("[" + name + "] the Prepaid has namedAccounts AND productKeys: the catalog the keys are matched on"
+                + " is made of whole tables of the tier, which a lane that names its accounts is free of — give one");
         }
 
         private void refuseAMissingPart() {
