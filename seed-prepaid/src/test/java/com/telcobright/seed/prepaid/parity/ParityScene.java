@@ -415,6 +415,8 @@ public final class ParityScene implements AutoCloseable {
 
         @Override public Optional<Reservation> reserve(LevelAdmission level, BigDecimal amount, String reference) { note("reserve", reference); return real.reserve(level, amount, reference); }
         @Override public TierSettlement settle(LevelAdmission level, BigDecimal charged) { note("settle", level.getDebitReference()); return real.settle(level, charged); }
+        /** I324: a tier closed as it is held is a settlement (a wrapper that kept the SPI's default would settle at the session's own total). */
+        @Override public TierSettlement settleAsHeld(LevelAdmission level) { note("settle", level.getDebitReference()); return real.settleAsHeld(level); }
         @Override public void release(LevelAdmission level, String why) { note("release", level.getDebitReference()); real.release(level, why); }
         /** 2b: the peek of the C14 remainder (a read: not recorded as a money move). */
         @Override public Optional<BigDecimal> balanceOf(LevelAdmission level) { return real.balanceOf(level); }
@@ -461,6 +463,7 @@ public final class ParityScene implements AutoCloseable {
             @Override public Optional<Reservation> reserve(LevelAdmission level, BigDecimal amount, String reference, long withinMs) { note("reserve", reference); return unit.reserve(level, amount, reference, withinMs); }
             @Override public Optional<Reservation> charge(LevelAdmission level, BigDecimal amount, String reference) { note("charge", reference); return unit.charge(level, amount, reference); }
             @Override public TierSettlement settle(LevelAdmission level, BigDecimal charged) { note("settle", level.getDebitReference()); return unit.settle(level, charged); }
+            @Override public TierSettlement settleAsHeld(LevelAdmission level) { note("settle", level.getDebitReference()); return unit.settleAsHeld(level); }
             @Override public void release(LevelAdmission level, String why) { note("release", level.getDebitReference()); unit.release(level, why); }
             @Override public TierSettlement refund(LevelAdmission level, BigDecimal amount, String why) { note("refund", level.getDebitReference()); return unit.refund(level, amount, why); }
             @Override public void abandon(String why) { unit.abandon(why); }

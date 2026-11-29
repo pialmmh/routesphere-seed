@@ -88,6 +88,9 @@ public final class OwnedMemLedgerPort implements LedgerPort, LiveBalance, AutoCl
 
     @Override public TierSettlement settle(LevelAdmission level, BigDecimal charged) { return shared(() -> port.settle(level, charged)); }
 
+    /** I324 · The row says what is held (a wrapper that kept the SPI's default would settle at the session's own total). */
+    @Override public TierSettlement settleAsHeld(LevelAdmission level) { return shared(() -> port.settleAsHeld(level)); }
+
     @Override public void release(LevelAdmission level, String why) { shared(() -> { port.release(level, why); return null; }); }
 
     /** L2a's verbs, through the gate too (L2b: they were not delegated — a CHARGE_NOW lane or a credit road on the bootstrap kit was refused). */

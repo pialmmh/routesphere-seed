@@ -45,7 +45,7 @@ public final class LedgerCalls {
     /** Writes the ledger applied whose answer was lost. */
     public int answersLost() { return lost.get(); }
 
-    MemLedger counting(MemLedger real) {
+    public MemLedger counting(MemLedger real) {
         return (MemLedger) Proxy.newProxyInstance(LedgerCalls.class.getClassLoader(), new Class<?>[] {MemLedger.class}, (proxy, method, args) -> {
             if (method.getName().equals("getEntity") && args.length == 3) aRow((String) args[1], args[2]);
             if (method.getName().equals("getAllEntities")) aTable((String) args[1]);

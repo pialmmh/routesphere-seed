@@ -45,11 +45,20 @@ public interface LedgerPort {
     }
 
     /**
-     * The call ended: it finally costs {@code charged} at this tier. The ledger reconciles against everything the tier
-     * reserved ({@code level.getTotalReserved()}) in EITHER direction: the rest goes back, a shortfall is debited.
+     * The call ended: it finally costs {@code charged} at this tier. The ledger reconciles against everything it HOLDS under the tier's
+     * reference, in EITHER direction: the rest goes back, a shortfall is debited. A ledger that keeps a row per tier counts its ROW (I324: a
+     * window taken while its answer was lost is in the row, not in {@code level.getTotalReserved()}); one that keeps none counts that total.
      * Called exactly once per tier that reserved; the reference is {@code level.getDebitReference()}.
      */
     TierSettlement settle(LevelAdmission level, BigDecimal charged);
+
+    /**
+     * I324 · Everything the ledger holds under the tier's reference IS its cost: the hold is closed and nothing moves — a rotated span (every
+     * window held was used), a session a stopped process left handed over (charged what it reserved). The ledger says what it holds: the
+     * level's total is only what the session believes, or what a journal still knew of it. Once per tier, as {@link #settle}. Default: settled
+     * at the level's total (a ledger that keeps no row per tier).
+     */
+    default TierSettlement settleAsHeld(LevelAdmission level) { return settle(level, TierSettlement.reservedOf(level)); }
 
     /** Give back everything the tier reserved: a later tier refused, or the candidate was dropped. */
     void release(LevelAdmission level, String why);

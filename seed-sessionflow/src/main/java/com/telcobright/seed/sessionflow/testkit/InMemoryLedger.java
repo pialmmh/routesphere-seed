@@ -228,6 +228,13 @@ public final class InMemoryLedger implements LedgerPort {
         return settlement;
     }
 
+    /** I324 · What this ledger holds under the tier's reference is its cost: nothing comes back. */
+    @Override
+    public synchronized TierSettlement settleAsHeld(LevelAdmission level) {
+        BigDecimal held = heldByTier.get(level.getDebitReference());
+        return settle(level, held == null ? TierSettlement.reservedOf(level) : held);
+    }
+
     @Override
     public synchronized void release(LevelAdmission level, String why) {
         asked.merge("release", 1, Integer::sum);

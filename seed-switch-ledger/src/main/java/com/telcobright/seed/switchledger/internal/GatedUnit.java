@@ -25,6 +25,7 @@ final class GatedUnit implements LedgerUnit {
     @Override public Optional<Reservation> reserve(LevelAdmission level, BigDecimal amount, String reference, long withinMs) { return unit.reserve(level, amount, reference, withinMs); }
     @Override public Optional<Reservation> charge(LevelAdmission level, BigDecimal amount, String reference) { return unit.charge(level, amount, reference); }
     @Override public TierSettlement settle(LevelAdmission level, BigDecimal charged) { return unit.settle(level, charged); }
+    @Override public TierSettlement settleAsHeld(LevelAdmission level) { return unit.settleAsHeld(level); }
     @Override public void release(LevelAdmission level, String why) { unit.release(level, why); }
     @Override public TierSettlement refund(LevelAdmission level, BigDecimal amount, String why) { return unit.refund(level, amount, why); }
     @Override public void abandon(String why) { unit.abandon(why); }

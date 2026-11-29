@@ -47,6 +47,9 @@ public final class PerRootLedger implements LedgerPort, AutoCloseable {
 
     @Override public TierSettlement settle(LevelAdmission level, BigDecimal charged) { return ledgerOf(level).settle(level, charged); }
 
+    /** I324 · The root's ledger says what it holds (a wrapper that kept the SPI's default would settle at the session's own total). */
+    @Override public TierSettlement settleAsHeld(LevelAdmission level) { return ledgerOf(level).settleAsHeld(level); }
+
     @Override public void release(LevelAdmission level, String why) { ledgerOf(level).release(level, why); }
 
     @Override public Optional<BigDecimal> balanceOf(LevelAdmission level) { return ledgerOf(level).balanceOf(level); }
@@ -169,6 +172,7 @@ public final class PerRootLedger implements LedgerPort, AutoCloseable {
         @Override public Optional<Reservation> reserve(LevelAdmission level, BigDecimal amount, String reference, long withinMs) { return of(level).reserve(level, amount, reference, withinMs); }
         @Override public Optional<Reservation> charge(LevelAdmission level, BigDecimal amount, String reference) { return of(level).charge(level, amount, reference); }
         @Override public TierSettlement settle(LevelAdmission level, BigDecimal charged) { return of(level).settle(level, charged); }
+        @Override public TierSettlement settleAsHeld(LevelAdmission level) { return of(level).settleAsHeld(level); }
         @Override public void release(LevelAdmission level, String why) { of(level).release(level, why); }
         @Override public TierSettlement refund(LevelAdmission level, BigDecimal amount, String why) { return of(level).refund(level, amount, why); }
         @Override public void abandon(String why) { if (unit != null) unit.abandon(why); }

@@ -98,6 +98,7 @@ final class MoneyUnit implements AutoCloseable {
         @Override public Optional<Reservation> reserve(LevelAdmission level, BigDecimal amount, String reference, long withinMs) { return port.reserve(level, amount, reference, withinMs); }
         @Override public Optional<Reservation> charge(LevelAdmission level, BigDecimal amount, String reference) { return port.charge(level, amount, reference); }
         @Override public TierSettlement settle(LevelAdmission level, BigDecimal charged) { return port.settle(level, charged); }
+        @Override public TierSettlement settleAsHeld(LevelAdmission level) { return port.settleAsHeld(level); }
         @Override public void release(LevelAdmission level, String why) { port.release(level, why); }
         @Override public TierSettlement refund(LevelAdmission level, BigDecimal amount, String why) { return port.refund(level, amount, why); }
         @Override public void commit(String what) { }

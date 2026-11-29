@@ -47,7 +47,8 @@ final class FinalMoney<C extends RoutesphereContext> {
 
     /**
      * What the tier finally costs: the lane's cost; nothing for a release or a refund; exactly what was taken at admission when nothing more
-     * moves (a hold: settled at what it held; a charge: it stands). Null or negative = nothing.
+     * moves (a hold: settled at the tier's own total; a charge: it stands). Null or negative = nothing. I324: a hold settled at the tier's own
+     * total gives back what its row holds beyond it — the same event held twice while an answer was lost is paid once.
      */
     private static BigDecimal costOf(LevelAdmission tier, Final end, BigDecimal taken) {
         BigDecimal cost = switch (end) {

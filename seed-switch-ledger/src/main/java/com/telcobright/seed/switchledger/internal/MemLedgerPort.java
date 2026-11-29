@@ -103,6 +103,10 @@ public final class MemLedgerPort implements LedgerPort, LiveBalance {
         return oneMove("settle " + level.getDebitReference(), u -> u.settle(level, charged));
     }
 
+    /** I324 · What the hold's ROW holds is the charge: nothing moves, the row dies. */
+    @Override
+    public TierSettlement settleAsHeld(LevelAdmission level) { return oneMove("settle " + level.getDebitReference(), u -> u.settleAsHeld(level)); }
+
     @Override
     public void release(LevelAdmission level, String why) { oneMove("release " + level.getDebitReference(), u -> { u.release(level, why); return null; }); }
 

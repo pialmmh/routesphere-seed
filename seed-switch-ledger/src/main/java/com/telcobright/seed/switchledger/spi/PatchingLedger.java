@@ -34,7 +34,7 @@ public interface PatchingLedger {
         public enum Kind {
             /** The row's fields changed where it is; with {@code insertIfAbsent}, that row inserted when there is none. */
             CHANGE,
-            /** The row deleted; none there = {@link Outcome#GUARD} at this entry. */
+            /** The row deleted; none there = {@link Outcome#GUARD} at this entry. No move of this engine asks it today (I324: a settle reads its row). */
             DELETE
         }
 

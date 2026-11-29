@@ -40,10 +40,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  *   row 4  a hold the session believes in and the ledger never took (lost with its record): only what the row holds is counted
  *   row 5  the row and the tier agree: the record's digits are the tier's own, whatever scale the row carries; nothing is said
  *   row 6  a disagreement is ONE line after the record: the reference, the account, its schema, the difference
+ *   row 7  a tier closed AS IT IS HELD ({@code settleAsHeld}: a rotated span, a session left handed over): the row is the charge, nothing moves
+ *   row 8  closed as held where the row and the tier agree: the same record as a settle at the whole, nothing is said
+ *   row 9  a row opened on ANOTHER account (the reference asked again, another account paying): its money never moves into this one — the tier's
+ *          own total settles, ONE line names both accounts
  * </pre>
  *
- * The plant: "the tier's total settles" ({@code SwitchUnit.heldByTheRow} answers the tier's own total) → rows 1, 3, 4 and 6 red. A second
- * plant for row 5 alone: "always the row's own number" (no equal-by-value step) → row 5 red where the cache keeps a number's scale.
+ * The plant: "the tier's total settles" ({@code SwitchUnit.heldByTheRow} answers the tier's own total) → rows 1, 3, 4, 6 and 7 red. Others: "always
+ * the row's own number" (no equal-by-value step) → row 5 (and 8) where the cache keeps a number's scale; "as held = at the tier's total" → row 7;
+ * "the row's account is not looked at" → row 9.
  */
 class SettledFromTheOpenRowTest {
 
@@ -152,6 +157,71 @@ class SettledFromTheOpenRowTest {
         List<String> lines = said.lines().filter(line -> line.contains("the row settles")).toList();
         assertThat(lines).as("ONE line for the session").hasSize(1);
         assertThat(lines.get(0)).contains("s-6#L0").contains("the reserve row holds 2 but the tier reserved 1").contains("account 11 of res_2").contains("1 more");
+    }
+
+    @Test
+    void row7_closedAsItIsHeld_theRowIsTheCharge_theWindowOfALostAnswerToo_nothingMoves() {
+        LevelAdmission level = tier(11L);
+        hold(level, "s-7#L0");
+        aHoldTakenAndItsAnswerLost(level, "s-7#L0#W2");                                      // used all the same: a fault never cuts a session
+
+        String said = whatIsSaidWhile(() -> {
+            TierSettlement closed = port.settleAsHeld(level);
+            assertThat(closed.closed()).isTrue();
+            assertThat(closed.reserved()).isEqualByComparingTo("2");
+            assertThat(closed.charged()).as("both windows: what the account paid").isEqualByComparingTo("2");
+            assertThat(closed.returned()).isEqualByComparingTo("0");
+            assertThat(port.settleAsHeld(level)).as("asked again: the first answer").isEqualTo(closed);
+        });
+
+        assertThat(lab.cachedBalance("res_2", 11)).as("100 paid in, 2 used: 98 — settled at the session's own total (1), one used window would come back").isEqualByComparingTo("98");
+        assertThat(lab.cachedReserveRows("res_2")).as("the row died with the close").isZero();
+        assertThat(said.lines().filter(line -> line.contains("the row is the charge")).toList()).as("ONE line, an INFO").hasSize(1);
+        assertThat(said).as("no WARN of a settlement: nothing came back").doesNotContain("the row settles");
+    }
+
+    @Test
+    void row8_closedAsItIsHeld_whereTheyAgree_isTheSameRecordAsASettleAtTheWhole_andNothingIsSaid() {
+        LevelAdmission asHeld = tier(11L), atTheWhole = tier(12L);
+        for (LevelAdmission level : List.of(asHeld, atTheWhole)) {
+            hold(level, "s-8#" + level.getPackageAccountId() + "#L0");
+            hold(level, "s-8#" + level.getPackageAccountId() + "#L0#W2");
+        }
+
+        String said = whatIsSaidWhile(() -> {
+            TierSettlement closed = port.settleAsHeld(asHeld), control = port.settle(atTheWhole, TierSettlement.reservedOf(atTheWhole));
+            assertThat(closed.charged().toPlainString()).isEqualTo(control.charged().toPlainString());
+            assertThat(closed.returned().toPlainString()).as("0, to the digit").isEqualTo(control.returned().toPlainString());
+        });
+
+        assertThat(lab.cachedBalance("res_2", 11)).isEqualByComparingTo("98").isEqualTo(lab.cachedBalance("res_2", 12));
+        assertThat(lastAmountOf(11)).as("the account's row: the same digits").isEqualTo(lastAmountOf(12));
+        assertThat(lab.cachedReserveRows("res_2")).isZero();
+        assertThat(said).doesNotContain("the row is the charge").doesNotContain("the row settles");
+    }
+
+    @Test
+    void row9_aRowOfAnotherAccount_neverMovesItsMoneyIntoThisOne_theTiersOwnTotalSettles_bothAccountsAreNamed() {
+        aHoldTakenAndItsAnswerLost(tier(11L), "s-9#L0");                                     // 1 of account 11, the answer lost: the session was refused
+        LevelAdmission level = tier(12L);                                                    // the same reference again: account 12 pays this time
+        Reservation held = port.reserve(level, new BigDecimal("0.5"), "s-9#L0").orElseThrow();
+        level.setDebitReference("s-9#L0");
+        level.setReservedAmount(held.reserved());
+        level.incrementReservationCount();
+        assertThat(lab.cachedRow("res_2", "s-9#L0").getIdPackageAccount()).as("the row is account 11's").isEqualTo(11L);
+        assertThat(lab.cachedRow("res_2", "s-9#L0").getReserveUnit()).as("and holds both").isEqualByComparingTo("1.5");
+
+        String said = whatIsSaidWhile(() -> {
+            TierSettlement settled = port.settle(level, new BigDecimal("0.3"));
+            assertThat(settled.reserved()).as("what the tier itself reserved").isEqualByComparingTo("0.5");
+            assertThat(settled.returned()).isEqualByComparingTo("0.2");
+        });
+
+        assertThat(lab.cachedBalance("res_2", 12)).as("100 − 0.5 + 0.2 — by the row it would be 100.7: 1 that account 12 never paid").isEqualByComparingTo("99.7");
+        assertThat(lab.cachedBalance("res_2", 11)).as("account 11: as it was, a person looks at it").isEqualByComparingTo("99");
+        List<String> lines = said.lines().filter(line -> line.contains("the tier's own total settles")).toList();
+        assertThat(lines).hasSize(1);
+        assertThat(lines.get(0)).contains("s-9#L0").contains("of account 11 and holds 1.5").contains("of account 12 of res_2");
     }
 
     // ── the lab ─────────────────────────────────────────────────────────────

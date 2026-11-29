@@ -49,13 +49,16 @@ final class SpanRotation<C extends RoutesphereContext> {
         return firstWindowHeld(ctx, fresh, next, refusal);
     }
 
-    /** The current series is settled for everything it held — every window held was used — and recorded as a closed span. */
+    /**
+     * The current series is closed AS IT IS HELD — every window held was used — and recorded as a closed span. I324: the LEDGER says what it
+     * holds: a window taken while its answer was lost was used too (a fault never cuts a session), and only the ledger's row knows it.
+     */
     private boolean closeSpan(C ctx, LevelAdmission level) {
         long now = flow.kit().clock().millis();
         long startedAt = ctx.spanStartedAtMs > 0 ? ctx.spanStartedAtMs : ctx.activeAtMs;
         TierSettlement done;
         try {
-            done = MoneyUnit.moves(flow.kit().ledger()).settle(level, TierSettlement.reservedOf(level));
+            done = MoneyUnit.moves(flow.kit().ledger()).settleAsHeld(level);
         } catch (RuntimeException e) {
             ctx.history.note(flow.name(), "tier " + level.getLevelIndex() + ": the ledger did not take the settlement of " + level.getDebitReference()
                 + " at the rotation (" + e + ") — the cut; the end settles it");

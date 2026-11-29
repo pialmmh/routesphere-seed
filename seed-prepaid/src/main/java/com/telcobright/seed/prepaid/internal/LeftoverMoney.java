@@ -7,6 +7,7 @@ import com.telcobright.seed.sessionflow.api.LaneAnswers;
 import com.telcobright.seed.sessionflow.api.LogText;
 import com.telcobright.seed.sessionflow.api.RoutesphereFlow;
 import com.telcobright.seed.sessionflow.api.SessionCause;
+import com.telcobright.seed.sessionflow.api.TierSettlement;
 import com.telcobright.seed.sessionflow.spi.SessionJournal;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,10 +35,11 @@ final class LeftoverMoney {
 
     /**
      * A2 (ARCH-0077): a call HANDED OVER when the process died is charged what it reserved (the record above) — so each tier's reserve is
-     * CLOSED through the ledger as settled at exactly its reserved sum: the switch ledger deletes the tier's reserve row and moves nothing
-     * (reserved − charged = 0), and the orphan reaper can never give back money a record has charged. One tier = one settle, under the
-     * tier's FIRST reference (the row's key; a renewal's {@code #W<n>} grew the same row), charged the sum of every window the journal holds.
-     * A ledger that refuses or does not answer = OWED: one ERROR naming the reference. Answers {closed, owed}.
+     * CLOSED through the ledger AS IT IS HELD: the switch ledger deletes the tier's reserve row and moves nothing, and the orphan reaper can
+     * never give back money a record has charged. One tier = one close, under the tier's FIRST reference (the row's key; a renewal's
+     * {@code #W<n>} grew the same row). I324: what is held is the LEDGER's word — the journal keeps one line per reference and every window is
+     * journaled under the first, so its sum is the last window's. A ledger that refuses or does not answer = OWED: one ERROR naming the
+     * reference. Answers {closed, owed}.
      */
     int[] closeAsReserved(SessionJournal.Leftover left) {
         int closed = 0, owed = 0;
@@ -47,9 +49,9 @@ final class LeftoverMoney {
             SessionJournal.Held first = windows.stream().filter(h -> h.reference() != null && !h.reference().contains("#W")).findFirst().orElse(windows.get(0));
             BigDecimal reserved = windows.stream().map(h -> h.amount() == null ? BigDecimal.ZERO : h.amount()).reduce(BigDecimal.ZERO, BigDecimal::add);
             LevelAdmission level = levelOf(first);
-            level.addToTotalReserved(reserved);
+            level.addToTotalReserved(reserved.subtract(TierSettlement.reservedOf(level)));          // the journal's sum, once: levelOf named the first window's
             try {
-                flow.kit().ledger().settle(level, reserved);
+                flow.kit().ledger().settleAsHeld(level);
                 closed++;
             } catch (RuntimeException e) {
                 owed++;

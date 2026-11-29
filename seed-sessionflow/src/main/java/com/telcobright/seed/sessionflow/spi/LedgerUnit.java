@@ -39,6 +39,9 @@ public interface LedgerUnit extends AutoCloseable {
     /** The tier's reconciliation at {@code charged} — the port's {@code settle}. */
     TierSettlement settle(LevelAdmission level, BigDecimal charged);
 
+    /** I324 · What the ledger holds of the tier is its cost, nothing moves — the port's {@code settleAsHeld}. */
+    default TierSettlement settleAsHeld(LevelAdmission level) { return settle(level, TierSettlement.reservedOf(level)); }
+
     /** Everything the tier holds, back — the port's {@code release}. */
     void release(LevelAdmission level, String why);
 
