@@ -12,6 +12,7 @@ import com.telcobright.seed.sessionflow.api.SessionCause;
 import com.telcobright.seed.sessionflow.api.Tier;
 import com.telcobright.seed.sessionflow.api.RoutesphereFlow;
 import com.telcobright.seed.sessionflow.api.TierRate;
+import com.telcobright.seed.sessionflow.internal.NamedFromTheList;
 import com.telcobright.seed.sessionflow.spi.LedgerPort;
 import com.telcobright.statewalk.session.Verdict;
 import org.slf4j.Logger;
@@ -115,7 +116,7 @@ final class AccountWalk<C extends RoutesphereContext> {
     /** The accounts the rule lets pay, unexpired at the session's clock: the lane's units' packages, then cash — §15: each package account with its item. */
     private Candidates accountsToTry(C ctx, PayingTier tier) {
         List<PackageAccount> payable = fundable(ctx, tier, LocalDateTime.now(flow.kit().clock()));
-        if (rules.narrowsAccounts() && payable.isEmpty()) return new Candidates(List.of(), Map.of(), null);   // S5: the lane left none → its no-balance cause
+        if ((rules.narrowsAccounts() || rules.namesAccounts()) && payable.isEmpty()) return new Candidates(List.of(), Map.of(), null);   // S5 / I310: the lane left none → its no-balance cause
         if (!rules.matchesItems()) return new Candidates(payable, Map.of(), null);
         Optional<LedgerPort.ItemCatalog> catalog = flow.kit().ledger().catalogOf(new LevelAdmission(tier.levelIndex(), tier.tenant(), tier.partner(), null));
         if (catalog.isEmpty()) return walkedByUnit(tier, payable);
@@ -140,8 +141,30 @@ final class AccountWalk<C extends RoutesphereContext> {
      * it caches purchases, else the tree's; the best matching active package of the lane's units for THIS request first, then cash.
      */
     private List<PackageAccount> fundable(C ctx, PayingTier tier, LocalDateTime now) {
+        if (rules.namesAccounts()) return named(ctx, tier, now);
         List<PackageAccount> payable = payableByTheRule(ctx, tier, now);
         return rules.narrowsAccounts() ? narrowed(ctx, tier, payable, now) : payable;
+    }
+
+    /**
+     * I310 · The accounts the lane NAMES by id, as a named step, read by their keys — the rule's list is never made for this request. An id the
+     * ledger did not answer is asked of it as I266 asks (one merge at most, {@link NewlyWrittenAccounts}) and, when it holds it now, read
+     * again — that id alone. Then the package rule (units, expiry) over what was found, in the lane's order.
+     */
+    private List<PackageAccount> named(C ctx, PayingTier tier, LocalDateTime now) {
+        List<Long> ids = flow.step(ctx, "NAMED_ACCOUNTS", () -> PayableNarrowing.eachOnce(rules.namedAccounts().idsOf(ctx, tier)));
+        if (ids.isEmpty()) return List.of();
+        List<PackageAccount> found = new ArrayList<>(readByTheirKeys(tier, ids));
+        List<Long> lacked = PayableNarrowing.lackedBy(found, ids);
+        if (newlyWritten.buildTheListAgain(flow, ctx, tier, lacked)) found.addAll(readByTheirKeys(tier, lacked));
+        return PayableNarrowing.inTheLanesOrder(rules.name(), PackageMatch.payable(found, rules.units().apply(ctx), rules.accounts(), now), ids);
+    }
+
+    /** The named accounts as the ledger holds them; a ledger that caches no purchases: the tree's, by id. */
+    private List<PackageAccount> readByTheirKeys(PayingTier tier, List<Long> ids) {
+        LevelAdmission buyer = new LevelAdmission(tier.levelIndex(), tier.tenant(), tier.partner(), null);
+        return flow.kit().ledger().accountsNamed(buyer, ids)
+            .orElseGet(() -> NamedFromTheList.inOrder(PackageMatch.accountsOf(tier.partner(), tier.tenant().getContext()), ids));
     }
 
     private List<PackageAccount> payableByTheRule(C ctx, PayingTier tier, LocalDateTime now) {

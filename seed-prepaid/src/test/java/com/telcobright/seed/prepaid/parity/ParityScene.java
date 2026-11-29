@@ -78,6 +78,8 @@ public final class ParityScene implements AutoCloseable {
     public final RecordingCdrSink cdrs = new RecordingCdrSink();
     public final List<CallContext> contexts = new CopyOnWriteArrayList<>();
     public final RecordingPort recorder;
+    /** I310 · What the switch ledger asks of its MemLedger, counted. */
+    public final LedgerCalls calls = new LedgerCalls();
     public final SwitchLedger ledger;
     public final RoutesphereKit kit;
     public final RoutesphereFlow<CallContext> flow;
@@ -126,7 +128,7 @@ public final class ParityScene implements AutoCloseable {
             lab.asLedgerDb(List.of("packageaccount", "packageaccountreserve", "packagepurchase", "catalog", "product", "servicegroup"), List.of("packageaccountreserve"), 5_000);
         }
         lab.start();
-        this.ledger = SwitchLedgers.over(road == LedgerRoad.BARE_GHOST_FREE ? ghostFree(lab.ledger()) : lab.ledger(), LEDGER_SETTINGS, clock, purchaseExpiries == null ? null : catalog != null
+        this.ledger = SwitchLedgers.over(road == LedgerRoad.BARE_GHOST_FREE ? ghostFree(calls.counting(lab.ledger())) : calls.counting(lab.ledger()), LEDGER_SETTINGS, clock, purchaseExpiries == null ? null : catalog != null
             ? java.util.Set.of("PackageAccount", "PackageAccountReserve", "PackagePurchase", "Package", "PackageItem", "Product", "ServiceGroup")
             : java.util.Set.of("PackageAccount", "PackageAccountReserve", "PackagePurchase"));
         this.recorder = new RecordingPort(road == LedgerRoad.GATED ? behindTheGate(ledger.port(), lab) : ledger.port(), this::ctxOrNull);
@@ -427,6 +429,8 @@ public final class ParityScene implements AutoCloseable {
         /** L2b item 4: the purchase road and the ledger's accounts. */
         @Override public Purchased purchase(LevelAdmission buyer, Offer offer, String reference, Ids ids) { note("purchase", reference); return real.purchase(buyer, offer, reference, ids); }
         @Override public Optional<java.util.List<com.telcobright.rtc.domainmodel.mysqlentity.PackageAccount>> accountsOf(LevelAdmission buyer) { return real.accountsOf(buyer); }
+        /** I310 · the named accounts by their keys (a wrapper that kept the SPI's default would read the buyer's whole list). */
+        @Override public Optional<java.util.List<com.telcobright.rtc.domainmodel.mysqlentity.PackageAccount>> accountsNamed(LevelAdmission buyer, java.util.List<Long> ids) { return real.accountsNamed(buyer, ids); }
 
         /** I266 · The merges the real ledger ran for an account a lane named (counted here, said in {@link #seen}). */
         public final java.util.concurrent.atomic.AtomicInteger merges = new java.util.concurrent.atomic.AtomicInteger();

@@ -37,7 +37,12 @@ public final class CallPrepaid {
         return builder(kit, rates).payableAccounts(narrowing).chargesTier(charges).build(kit);
     }
 
-    private static Prepaid.Builder<CallContext> builder(RoutesphereKit kit, CallRates rates) {
+    /** I310 · The same, the accounts NAMED by their ids — the WiFi's shape: only the tier that owns the purchase charges. */
+    public static Prepaid<CallContext> named(RoutesphereKit kit, CallRates rates, Prepaid.NamedAccounts<CallContext> names) {
+        return builder(kit, rates).namedAccounts(names).chargesTier((call, tier) -> tier.levelIndex() == 0).build(kit);
+    }
+
+    static Prepaid.Builder<CallContext> builder(RoutesphereKit kit, CallRates rates) {
         return Prepaid.<CallContext>builder("call")
             .admission(Admission.HOLD_WINDOW)
             .window(Duration.ofSeconds(kit.settings().reservePeriodSec()))

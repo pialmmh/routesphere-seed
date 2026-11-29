@@ -3,6 +3,7 @@ package com.telcobright.seed.switchledger.internal;
 import com.telcobright.rtc.domainmodel.LevelAdmission;
 import com.telcobright.rtc.domainmodel.mysqlentity.PackageAccount;
 import com.telcobright.seed.sessionflow.api.LogText;
+import com.telcobright.seed.sessionflow.internal.NamedFromTheList;
 import com.telcobright.seed.sessionflow.spi.LedgerPort.Bucket;
 import com.telcobright.seed.sessionflow.spi.LedgerPort.Ids;
 import com.telcobright.seed.sessionflow.spi.LedgerPort.LedgerFault;
@@ -35,7 +36,9 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>The partner → accounts index of a tier is made from the cache on its first ask (off the session's path: the admin roads, the first
  * admission of the tier), kept up to date by the purchases made here, and dropped when new rows were merged (a reload, a tier added) or an
- * account moved to another purchase.
+ * account moved to another purchase. Its lists are never changed in place: a list is replaced by a longer one in one step, so a reader on
+ * another admission's thread has the one or the other (I310). An account a lane NAMES is read by its key, without this index
+ * ({@link #accountsNamed}).
  */
 final class Purchases {
 
@@ -78,7 +81,13 @@ final class Purchases {
             accountsByPartner.forget(db);
             return;
         }
-        index.computeIfAbsent(partner, p -> new ArrayList<>()).addAll(accounts);
+        index.compute(partner, (p, held) -> withThoseItLacks(held, accounts));
+    }
+
+    /** The list and the accounts it lacks, as a NEW list (none lacked = the list itself). */
+    private static List<Long> withThoseItLacks(List<Long> held, List<Long> accounts) {
+        java.util.Set<Long> all = new java.util.LinkedHashSet<>(held == null ? List.of() : held);
+        return all.addAll(accounts) || held == null ? List.copyOf(all) : held;
     }
 
     private Purchased stage(UnitOfWork unit, LevelAdmission buyer, Offer offer, String key, Ids ids) {
@@ -128,17 +137,43 @@ final class Purchases {
         String db = buyer.getDbName();
         List<Long> ids = indexOf(db).getOrDefault((long) buyer.getPartnerId(), List.of());
         List<Held> held = new ArrayList<>(ids.size());
-        for (Long id : List.copyOf(ids)) {
-            PackageAccount live = books.liveAccount(db, id);
-            LedgerPurchase purchase = live == null || live.getIdpackagePurchase() == null ? null : books.livePurchase(db, live.getIdpackagePurchase());
-            if (purchase != null && "ACTIVE".equalsIgnoreCase(purchase.getStatus())) held.add(new Held(withItsExpiry(live, purchase), purchase));
+        for (Long id : ids) {
+            Held one = heldWithItsPurchase(db, id);
+            if (one != null && one.mayPay()) held.add(one);
         }
         held.sort(PRIME_CONTEXTS_ORDER);
         return Optional.of(held.stream().map(Held::account).toList());
     }
 
-    /** An account with its purchase, for the order. */
-    private record Held(PackageAccount account, LedgerPurchase purchase) {}
+    /**
+     * I310 · The buyer's accounts among the ids a lane NAMED, each a COPY with its purchase's expiry: the given order, each once, only those of
+     * the buyer's own ACTIVE purchases. Two reads per id named, by key; the index is neither made nor asked, and no other account of the
+     * buyer is read — so a payer's history, and a row in doubt elsewhere in the table, cost a named account nothing.
+     */
+    Optional<List<PackageAccount>> accountsNamed(LevelAdmission buyer, List<Long> accountIds) {
+        if (!books.keepsPurchases() || buyer.getDbName() == null) return Optional.empty();
+        List<PackageAccount> named = new ArrayList<>(accountIds.size());
+        for (Long id : NamedFromTheList.eachOnce(accountIds)) {
+            Held one = heldWithItsPurchase(buyer.getDbName(), id);
+            if (one != null && one.mayPay() && one.isOf(buyer.getPartnerId())) named.add(one.account());
+        }
+        return Optional.of(List.copyOf(named));
+    }
+
+    /** An account as the ledger holds it now (a copy with its purchase's expiry) and its purchase; null = either is not held. */
+    private Held heldWithItsPurchase(String db, long accountId) {
+        PackageAccount live = books.liveAccount(db, accountId);
+        LedgerPurchase purchase = live == null || live.getIdpackagePurchase() == null ? null : books.livePurchase(db, live.getIdpackagePurchase());
+        return purchase == null ? null : new Held(withItsExpiry(live, purchase), purchase);
+    }
+
+    /** An account with its purchase. */
+    private record Held(PackageAccount account, LedgerPurchase purchase) {
+        /** A cancelled or suspended purchase never pays; an expired one is its reader's to skip. */
+        boolean mayPay() { return "ACTIVE".equalsIgnoreCase(purchase.getStatus()); }
+
+        boolean isOf(long partner) { return purchase.getIdPartner() != null && purchase.getIdPartner() == partner; }
+    }
 
     /** prime-context's order of use ({@code AllCacheLoader.comparePurchases}), then the account's id. */
     private static final Comparator<Held> PRIME_CONTEXTS_ORDER = Comparator.<Held>comparingInt(h -> priorityOrLast(h.purchase()))
@@ -175,17 +210,14 @@ final class Purchases {
 
     /**
      * I266 · An account a lane named for {@code partner}: true when the cache holds it AND its purchase. When it is this partner's (its
-     * purchase's partner) and the kept index lacks it — a purchase another client wrote after the index was made — it joins the index now
-     * (the index is not made again: on the wire that is two whole-table reads). False = the account or its purchase is not held.
+     * purchase's partner) and the kept index lacks it — a purchase another client wrote after the index was made — it joins the index now.
+     * The index is never MADE here (I310: on the wire that is two whole-table reads on an admission's thread): none kept = nothing to join,
+     * and one being made is not kept ({@link #indexTheNewAccounts}). False = the account or its purchase is not held.
      */
     boolean heldFor(String db, long partner, long accountId) {
-        PackageAccount live = books.liveAccount(db, accountId);
-        LedgerPurchase purchase = live == null || live.getIdpackagePurchase() == null ? null : books.livePurchase(db, live.getIdpackagePurchase());
-        if (purchase == null) return false;
-        if (purchase.getIdPartner() != null && purchase.getIdPartner() == partner && !indexOf(db).getOrDefault(partner, List.of()).contains(accountId)) {
-            indexTheNewAccounts(db, partner, List.of(accountId));
-        }
-        return true;
+        Held one = heldWithItsPurchase(db, accountId);
+        if (one != null && one.isOf(partner)) indexTheNewAccounts(db, partner, List.of(accountId));
+        return one != null;
     }
 
     /** The tier's partner → accounts index; a read the ledger does not answer is a LedgerFault naming the tier and the table. */
@@ -200,7 +232,7 @@ final class Purchases {
             Long partner = a.getIdpackagePurchase() == null ? null : partnerOfPurchase.get(a.getIdpackagePurchase());
             if (partner != null) index.computeIfAbsent(partner, p -> new ArrayList<>()).add(a.getId());
         }
-        index.values().forEach(list -> list.sort(Long::compare));
+        index.replaceAll((partner, list) -> list.stream().sorted().toList());          // never changed in place from here on
         return index;
     }
 

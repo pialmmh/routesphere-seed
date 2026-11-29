@@ -97,6 +97,27 @@ class PurchasesTest {
             .containsExactly(bought.accounts().get(0), bought.accounts().get(1), 30L);
     }
 
+    /**
+     * I310 · The same for an account a lane named: it is held (another client's sale), asked for WHILE its tier's index is being made — the
+     * making read the purchases before the sale. The index is not made by that ask, and the making in flight is not kept without the account.
+     */
+    @Test
+    void aNamedAccountAskedForWhileThePartnerIndexIsBeingMade_isInTheIndexTheNextAskReads() throws Exception {
+        MemLedger memLedger = lab.start();
+        PurchasesReadSlowly slow = new PurchasesReadSlowly(memLedger);
+        Purchases purchases = new Purchases(new Books(slow.ledger(), Clock.systemUTC(), Set.of(Books.ACCOUNT, Books.RESERVE, Books.CHARGE, Books.PURCHASE)));
+        Thread making = Thread.ofPlatform().name(PurchasesReadSlowly.MAKER).start(() -> purchases.accountsOf(buyer(4)));
+        assertThat(slow.reading.await(10, TimeUnit.SECONDS)).as("the making read the purchases and waits on the wire").isTrue();
+        long sold = new Purchases(new Books(memLedger, Clock.systemUTC(), Set.of(Books.ACCOUNT, Books.RESERVE, Books.CHARGE, Books.PURCHASE)))
+            .purchase(buyer(4), offer(), "pay-by-another-client", this::above).accounts().get(0);
+
+        assertThat(purchases.heldFor("btcl", 4, sold)).as("answered at once: it does not wait for the making").isTrue();
+        slow.answer.countDown();
+        making.join(10_000);
+
+        assertThat(purchases.accountsOf(buyer(4)).orElseThrow()).extracting(PackageAccount::getId).contains(sold);
+    }
+
     /** The lab's ledger whose FIRST purchases read on the making's thread answers what it held then, after the test lets it go. */
     private static final class PurchasesReadSlowly {
         static final String MAKER = "the-partner-index-making";

@@ -2,6 +2,7 @@ package com.telcobright.seed.prepaid.internal;
 
 import com.telcobright.rtc.domainmodel.mysqlentity.PackageAccount;
 import com.telcobright.seed.sessionflow.api.RoutesphereFlow;
+import com.telcobright.seed.sessionflow.internal.NamedFromTheList;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -52,6 +53,32 @@ final class PayableNarrowing {
             if (id != null && !listed.containsKey(id)) missing.add(id);
         }
         return List.copyOf(missing);
+    }
+
+    // ── I310 · the accounts a lane names by id, without the rule's list ──
+
+    /** The ids a lane named, in its order, each once, no null; a null answer is an empty one. */
+    static List<Long> eachOnce(List<Long> named) { return named == null || named.isEmpty() ? List.of() : List.copyOf(NamedFromTheList.eachOnce(named)); }
+
+    /** The ids of {@code named} that {@code found} lacks, in their order. */
+    static List<Long> lackedBy(List<PackageAccount> found, List<Long> named) {
+        Map<Long, PackageAccount> held = byId(found);
+        List<Long> lacked = new ArrayList<>(0);
+        for (Long id : named) if (!held.containsKey(id)) lacked.add(id);
+        return List.copyOf(lacked);
+    }
+
+    /** {@code payable}'s accounts in the order the lane named them; one it named that is not payable is dropped, said once per lane. */
+    static List<PackageAccount> inTheLanesOrder(String lane, List<PackageAccount> payable, List<Long> named) {
+        List<Long> dropped = lackedBy(payable, named);
+        if (!dropped.isEmpty()) sayNotPayableOnce(lane, dropped.get(0));
+        return NamedFromTheList.inOrder(payable, named);
+    }
+
+    private static void sayNotPayableOnce(String lane, Long id) {
+        if (!SAID_FOREIGN.add(lane)) return;
+        log.warn("[{}] namedAccounts named account {} that may not pay this request (not held, of another partner or a purchase not ACTIVE, expired, or of"
+            + " another unit): dropped (I310); said once per lane", lane, id);
     }
 
     private static Map<Long, PackageAccount> byId(List<PackageAccount> fundable) {
