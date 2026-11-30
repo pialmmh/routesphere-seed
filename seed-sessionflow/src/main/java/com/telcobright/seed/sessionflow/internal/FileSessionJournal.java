@@ -37,12 +37,18 @@ import java.util.Map;
  * the last lines — no write is forced to the disk, a view does not wait for the disk. The file holds the calls in the air only:
  * when no line is open it is emptied, and when it outgrows {@code rollBytes} under steady traffic it is written again with the open
  * lines only (one rename). A line that cannot be read (the half line of a power cut) is skipped with one WARN.
+ *
+ * <p><b>The open lines are FOLDED</b> (I348): a call that renews its reserve every minute for a week is one first line and ONE reserve
+ * line a reference, whatever its age ({@link Open}). Nothing the next start reads is lost: every window of a tier is journaled under the
+ * tier's first reference, the reader keeps the last line of a reference, and what goes back is the ledger's own row by that reference —
+ * never a sum of these lines. The lines are the lines they were: a journal of an older jar is read by this one, and a folded one by it.
  */
 public final class FileSessionJournal implements SessionJournal {
 
     private static final Logger log = LoggerFactory.getLogger(FileSessionJournal.class);
     private static final ObjectMapper JSON = new ObjectMapper();
-    /** Written again with the open lines only when it reaches this size: a line per call in the air stays, nothing else. */
+    /** Written again with the open lines only when it reaches this size (or twice what it was after the last time, when that is more: the
+     *  open lines alone never make every end write the file again). */
     public static final long ROLL_BYTES = 16L * 1024 * 1024;
 
     private final Path file;
@@ -51,13 +57,42 @@ public final class FileSessionJournal implements SessionJournal {
     private final Map<String, Open> open = new LinkedHashMap<>();
     private final List<Leftover> leftovers;
     private FileChannel channel;
-    private long size;
+    private long size, rollAt;
 
-    /** The lines of one call in the air, as written: the reserve lines, the hand-over, the last note. */
+    /**
+     * The lines of one call in the air, folded: the first line, the last reserve line of every reference still held (in the order the
+     * references came), the hand-over, the last note. The NEWEST reserve line is the last of the reserve lines always (written a second time
+     * when it is not, its give-back behind it when its reference went back): the reader takes the call's last moment from it.
+     */
     private static final class Open {
-        final StringBuilder reserves = new StringBuilder();
+        private final Map<String, String> heldByReference = new LinkedHashMap<>();
+        private String first, newest, newestReference, newestGivenBack;
         String handOver, note;
-        String lines() { return reserves + (handOver == null ? "" : handOver) + (note == null ? "" : note); }
+
+        void begins(String line) { first = line; }
+
+        void reserved(String reference, String line) {
+            heldByReference.put(reference, line);
+            newest = line;
+            newestReference = reference;
+            newestGivenBack = null;
+        }
+
+        void givenBack(String reference, String line) {
+            heldByReference.remove(reference);
+            if (reference != null && reference.equals(newestReference)) newestGivenBack = line;
+        }
+
+        String lines() {
+            StringBuilder lines = new StringBuilder();
+            if (first != null) lines.append(first);
+            String last = null;
+            for (String held : heldByReference.values()) lines.append(last = held);
+            if (newest != null && !newest.equals(last)) lines.append(newest);
+            if (newestGivenBack != null) lines.append(newestGivenBack);
+            if (handOver != null) lines.append(handOver);
+            return note == null ? lines.toString() : lines.append(note).toString();
+        }
     }
 
     public FileSessionJournal(Path file) { this(file, ROLL_BYTES); }
@@ -68,6 +103,7 @@ public final class FileSessionJournal implements SessionJournal {
         this.leftovers = List.copyOf(readWhatAStoppedProcessLeft());
         this.channel = openForAppend();
         this.size = sizeOf(this.file);
+        this.rollAt = rollBytes;
     }
 
     @Override
@@ -77,12 +113,12 @@ public final class FileSessionJournal implements SessionJournal {
             call = new Open();
             String first = "{\"k\":\"a\",\"id\":" + quoted(callId) + ",\"at\":" + atMs + ",\"r\":" + records + "}\n";
             append(first);
-            call.reserves.append(first);
+            call.begins(first);
             open.put(callId, call);
         }
         String line = "{\"k\":\"h\",\"id\":" + quoted(callId) + ",\"at\":" + atMs + ",\"t\":" + heldJson(held) + "}\n";
         append(line);
-        call.reserves.append(line);
+        call.reserved(held.reference(), line);
     }
 
     @Override
@@ -91,7 +127,7 @@ public final class FileSessionJournal implements SessionJournal {
         if (call == null) return;
         String line = "{\"k\":\"u\",\"id\":" + quoted(callId) + ",\"ref\":" + quoted(reference) + "}\n";
         append(line);
-        call.reserves.append(line);
+        call.givenBack(reference, line);
     }
 
     @Override
@@ -168,10 +204,10 @@ public final class FileSessionJournal implements SessionJournal {
     private void rollWhenItIsTime() {
         try {
             if (open.isEmpty()) {
-                if (size > 0) { channel.truncate(0); size = 0; }
+                if (size > 0) { channel.truncate(0); size = 0; rollAt = rollBytes; }
                 return;
             }
-            if (size >= rollBytes) writeTheOpenLinesOnly();
+            if (size >= rollAt) writeTheOpenLinesOnly();
         } catch (IOException e) {
             log.warn("the journal of the calls in the air {} could not be rolled (it goes on growing): {}", file, e.toString());
         }
@@ -187,6 +223,7 @@ public final class FileSessionJournal implements SessionJournal {
         Files.move(next, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         channel = openForAppend();
         size = bytes.length;
+        rollAt = Math.max(rollBytes, 2 * size);
     }
 
     private FileChannel openForAppend() {
@@ -220,19 +257,15 @@ public final class FileSessionJournal implements SessionJournal {
             if (records == null) continue;                                           // nothing to publish and nothing held: no line of use
             long last = Math.max(Math.max(l.handedOverAt, l.notedAt), l.reservedAt);
             out.add(new Leftover(c.getKey(), l.handedOverAt, records, l.answeredAt, l.billedSec, last, handedOver, new ArrayList<>(l.held.values())));
-            Open o = new Open();
-            o.reserves.append(l.reserveLines);
-            o.handOver = l.handOverLine;
-            o.note = l.noteLine;
-            open.put(c.getKey(), o);
+            open.put(c.getKey(), l.lines);
         }
         return out;
     }
 
     /** The facts of one call, from its lines in their order. */
     private static final class Left {
-        String records, firstRecords, handOverLine, noteLine;
-        final StringBuilder reserveLines = new StringBuilder();
+        String records, firstRecords;
+        final Open lines = new Open();
         final Map<String, Held> held = new LinkedHashMap<>();
         long handedOverAt, answeredAt, notedAt, reservedAt;
         double billedSec;
@@ -246,11 +279,11 @@ public final class FileSessionJournal implements SessionJournal {
             if (id == null) return false;
             Left l = calls.computeIfAbsent(id, k -> new Left());
             switch (n.path("k").asText()) {
-                case "a" -> { l.firstRecords = n.path("r").toString(); l.reservedAt = n.path("at").asLong(); l.reserveLines.append(line).append('\n'); }
-                case "h" -> { Held h = heldOf(n.path("t")); l.held.put(h.reference(), h); l.reservedAt = n.path("at").asLong(); l.reserveLines.append(line).append('\n'); }
-                case "u" -> { l.held.remove(n.path("ref").asText()); l.reserveLines.append(line).append('\n'); }
-                case "v" -> { l.records = n.path("r").toString(); l.handedOverAt = n.path("at").asLong(); l.handOverLine = line + "\n"; }
-                case "n" -> { l.answeredAt = n.path("ans").asLong(); l.billedSec = n.path("sec").asDouble(); l.notedAt = n.path("at").asLong(); l.noteLine = line + "\n"; }
+                case "a" -> { l.firstRecords = n.path("r").toString(); l.reservedAt = n.path("at").asLong(); l.lines.begins(line + "\n"); }
+                case "h" -> { Held h = heldOf(n.path("t")); l.held.put(h.reference(), h); l.reservedAt = n.path("at").asLong(); l.lines.reserved(h.reference(), line + "\n"); }
+                case "u" -> { String ref = n.path("ref").asText(); l.held.remove(ref); l.lines.givenBack(ref, line + "\n"); }
+                case "v" -> { l.records = n.path("r").toString(); l.handedOverAt = n.path("at").asLong(); l.lines.handOver = line + "\n"; }
+                case "n" -> { l.answeredAt = n.path("ans").asLong(); l.billedSec = n.path("sec").asDouble(); l.notedAt = n.path("at").asLong(); l.lines.note = line + "\n"; }
                 case "d" -> l.done = true;
                 default -> { return false; }
             }
