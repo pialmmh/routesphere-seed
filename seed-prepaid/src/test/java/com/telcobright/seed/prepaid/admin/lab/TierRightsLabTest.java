@@ -26,12 +26,23 @@ class TierRightsLabTest {
 
     private final PostgresPurchaseLab lab = new PostgresPurchaseLab();
 
+    private boolean theLabIsHere;
+
+    /** Closing the lab DROPS its database, which needs the lab: where it is missing the test is skipped and nothing was made. */
     @AfterEach
-    void nothingIsLeft() throws Exception { lab.close(); }
+    void nothingIsLeft() throws Exception {
+        if (theLabIsHere) lab.close();
+    }
+
+    private void skippedWithoutTheLab() {
+        String absent = lab.absentBecause();
+        assumeTrue(absent == null, absent);
+        theLabIsHere = true;
+    }
 
     @Test
     void aRightTheLedgersLoginLacks_refusesItsStart_inWords_andGivenItStarts() throws Exception {
-        assumeTrue(lab.absentBecause() == null, lab.absentBecause());
+        skippedWithoutTheLab();
         lab.freshTiers();
         TierColumns check = TierColumns.of("btcl", lab.ledgerDataSource(), List.of(LedgerAccount.class, PackageAccountReserve.class, LedgerPurchase.class));
 
@@ -55,7 +66,7 @@ class TierRightsLabTest {
      */
     @Test
     void aReadOnlyEntitysTable_needsSelectAlone() throws Exception {
-        assumeTrue(lab.absentBecause() == null, lab.absentBecause());
+        skippedWithoutTheLab();
         lab.freshTiers();
         try (Connection admin = lab.labDataSource().getConnection(); Statement s = admin.createStatement()) {
             for (String tier : List.of("btcl", "res_2")) {
