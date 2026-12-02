@@ -9,6 +9,7 @@ import com.telcobright.seed.sessionflow.api.SessionCause;
 import com.telcobright.seed.sessionflow.api.Tier;
 import com.telcobright.seed.sessionflow.api.TierSettlement;
 import com.telcobright.seed.sessionflow.spi.LedgerPort;
+import com.telcobright.seed.sessionflow.spi.LeftoverSettlement;
 import com.telcobright.seed.sessionflow.spi.MoneyEngine;
 import com.telcobright.seed.sessionflow.spi.SessionJournal;
 import com.telcobright.statewalk.session.Outcome;
@@ -180,7 +181,7 @@ public final class PrepaidEngine<C extends RoutesphereContext> implements MoneyE
     }
 
     @Override
-    public int[] closeAsReserved(SessionJournal.Leftover left) { return new LeftoverMoney(flow).closeAsReserved(left); }
+    public List<LeftoverSettlement> closeAsReserved(SessionJournal.Leftover left) { return new LeftoverMoney(flow).closeAsReserved(left); }
 
     @Override
     public boolean giveBackLeftover(String sessionId, SessionJournal.Held held) { return new LeftoverMoney(flow).giveBack(sessionId, held); }

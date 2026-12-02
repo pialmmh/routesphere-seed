@@ -8,6 +8,7 @@ import com.telcobright.seed.sessionflow.api.LogText;
 import com.telcobright.seed.sessionflow.api.RoutesphereFlow;
 import com.telcobright.seed.sessionflow.api.SessionCause;
 import com.telcobright.seed.sessionflow.api.TierSettlement;
+import com.telcobright.seed.sessionflow.spi.LeftoverSettlement;
 import com.telcobright.seed.sessionflow.spi.SessionJournal;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -39,10 +40,12 @@ final class LeftoverMoney {
      * never give back money a record has charged. One tier = one close, under the tier's FIRST reference (the row's key; a renewal's
      * {@code #W<n>} grew the same row). I324: what is held is the LEDGER's word — the journal keeps one line per reference and every window is
      * journaled under the first, so its sum is the last window's. A ledger that refuses or does not answer = OWED: one ERROR naming the
-     * reference. Answers {closed, owed}.
+     * reference. I349: answers what the ledger said, one a tier in the journal's order, so the base stamps each tier's record from its row; a
+     * settlement that comes back NOT closed (no row open under the reference: settled, released or reaped before) is OWED as well — counted
+     * closed until I349, which said "charged" for money that never moved.
      */
-    int[] closeAsReserved(SessionJournal.Leftover left) {
-        int closed = 0, owed = 0;
+    List<LeftoverSettlement> closeAsReserved(SessionJournal.Leftover left) {
+        List<LeftoverSettlement> answers = new ArrayList<>();
         Map<Integer, List<SessionJournal.Held>> byTier = new LinkedHashMap<>();
         for (SessionJournal.Held held : left.reserves()) byTier.computeIfAbsent(held.tier(), t -> new ArrayList<>()).add(held);
         for (List<SessionJournal.Held> windows : byTier.values()) {
@@ -50,17 +53,26 @@ final class LeftoverMoney {
             BigDecimal reserved = windows.stream().map(h -> h.amount() == null ? BigDecimal.ZERO : h.amount()).reduce(BigDecimal.ZERO, BigDecimal::add);
             LevelAdmission level = levelOf(first);
             level.addToTotalReserved(reserved.subtract(TierSettlement.reservedOf(level)));          // the journal's sum, once: levelOf named the first window's
+            TierSettlement settled;
             try {
-                flow.kit().ledger().settleAsHeld(level);
-                closed++;
+                settled = flow.kit().ledger().settleAsHeld(level);
             } catch (RuntimeException e) {
-                owed++;
-                flow.kit().counters().owed.incrementAndGet();
-                log.error("[{}] {} | OWED: the reserve {} ({} {}) of tier {} ({}) partner {} of a call left in the air was NOT closed as reserved: {}",
-                    flow.name(), LogText.clean(left.callId()), LogText.clean(first.reference()), reserved, first.uom(), first.tier(), first.tenant(), first.partnerId(), LogText.failureText(e));
+                owed(left, first, reserved, LogText.failureText(e));
+                answers.add(new LeftoverSettlement(first, null));
+                continue;
             }
+            LeftoverSettlement answer = new LeftoverSettlement(first, settled);
+            if (!answer.closed()) owed(left, first, reserved, settled == null ? "the ledger answered nothing" : String.valueOf(settled.note()));
+            answers.add(answer);
         }
-        return new int[] {closed, owed};
+        return answers;
+    }
+
+    /** One tier of a leftover the ledger did not close: the owed counter, one ERROR naming the reference (the same words as before I349). */
+    private void owed(SessionJournal.Leftover left, SessionJournal.Held first, BigDecimal reserved, String why) {
+        flow.kit().counters().owed.incrementAndGet();
+        log.error("[{}] {} | OWED: the reserve {} ({} {}) of tier {} ({}) partner {} of a call left in the air was NOT closed as reserved: {}",
+            flow.name(), LogText.clean(left.callId()), LogText.clean(first.reference()), reserved, first.uom(), first.tier(), first.tenant(), first.partnerId(), why);
     }
 
     /**

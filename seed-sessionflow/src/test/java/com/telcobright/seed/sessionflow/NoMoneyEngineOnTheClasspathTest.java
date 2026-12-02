@@ -154,7 +154,7 @@ class NoMoneyEngineOnTheClasspathTest {
         @Override public String hold(Ctx ctx, LevelAdmission tier, BigDecimal amount, String reference) { return null; }
         @Override public void finalizeBalance(Ctx ctx, Outcome outcome, boolean answered) { }
         @Override public TierSettlement settleTier(Ctx ctx, LevelAdmission tier, Outcome outcome) { return TierSettlement.nothing(tier.getLevelIndex()); }
-        @Override public int[] closeAsReserved(SessionJournal.Leftover left) { return new int[] {0, 0}; }
+        @Override public List<com.telcobright.seed.sessionflow.spi.LeftoverSettlement> closeAsReserved(SessionJournal.Leftover left) { return List.of(); }
         @Override public boolean giveBackLeftover(String sessionId, SessionJournal.Held held) { return true; }
     }
 }

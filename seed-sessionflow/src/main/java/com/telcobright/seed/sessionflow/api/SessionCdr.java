@@ -4,6 +4,8 @@ import com.telcobright.rtc.domainmodel.LevelAdmission;
 import com.telcobright.rtc.domainmodel.nonentity.Tenant;
 import com.telcobright.seed.sessionflow.internal.CdrAssembler;
 import com.telcobright.seed.sessionflow.internal.CdrJson;
+import com.telcobright.seed.sessionflow.internal.LeftoverStamp;
+import com.telcobright.seed.sessionflow.spi.LeftoverSettlement;
 import com.telcobright.seed.sessionflow.spi.SessionJournal;
 import com.telcobright.statewalk.session.Outcome;
 
@@ -152,9 +154,9 @@ final class SessionCdr<C extends RoutesphereContext> {
                 for (CdrEvent cdr : tiers) { cdr.inPartnerCost = BigDecimal.ZERO; cdr.packageAmount = BigDecimal.ZERO; cdr.answerTime = null; cdr.durationSec = BigDecimal.ZERO; }
             } else {
                 calls++;
-                int[] done = flow.money().closeAsReserved(left);   // A2: the rows of a handed-over call die here, nothing returned
-                closed += done[0];
-                owed += done[1];
+                List<LeftoverSettlement> settled = flow.money().closeAsReserved(left);   // A2: the rows of a handed-over call die here, nothing returned
+                for (LeftoverSettlement settlement : settled) { if (settlement.closed()) closed++; else owed++; }
+                stampFromTheRows(left.callId(), tiers, settled);                         // I349: each tier's record = what its row charged
             }
             publishALeftover(left.callId(), tiers);
             for (CdrEvent cdr : tiers) {
@@ -163,6 +165,16 @@ final class SessionCdr<C extends RoutesphereContext> {
             }
         }
         return calls == 0 && neverHandedOver == 0 ? LeftInTheAir.NOTHING : new LeftInTheAir(calls, money, units, neverHandedOver, returned, returnedMoney, owed, closed);
+    }
+
+    /**
+     * I349 · Each tier's record of a handed-over leftover from what its row settled ({@link LeftoverStamp}): the record made at the hand-over
+     * knows the first window only, the ledger charged the row. Its WARNs said with the call.
+     */
+    private void stampFromTheRows(String callId, List<CdrEvent> tiers, List<LeftoverSettlement> settled) {
+        for (String warning : LeftoverStamp.stamp(tiers, settled, flow::paysInMoney)) {
+            RoutesphereFlow.log.warn("[{}] {} | {}", flow.name(), LogText.clean(callId), warning);
+        }
     }
 
     /** A leftover's records on its ROOT's road ({@code cdr_<root>}, the root from the records' hierarchy — as a live session's), then done. */

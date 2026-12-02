@@ -70,9 +70,11 @@ public interface MoneyEngine<C extends RoutesphereContext> {
 
     /**
      * The start (R1-6, A2): a session HANDED OVER when the process died is charged what it reserved — each tier closed through the ledger
-     * as settled at exactly its reserved sum. Answers {closed, owed}.
+     * as settled at exactly what its row holds. I349: answers ONE {@link LeftoverSettlement} a tier, in the journal's order — the tier's first
+     * line and what the ledger answered — so the base stamps each tier's record from its row (the record made at the hand-over knows only the
+     * first window). A settlement that is not closed (no open row; the ledger refused or did not answer) is OWED, never counted closed.
      */
-    int[] closeAsReserved(SessionJournal.Leftover left);
+    List<LeftoverSettlement> closeAsReserved(SessionJournal.Leftover left);
 
     /** The start (F9): one reserve of a session never handed over, given back through the ledger. False = OWED (said with the reference). */
     boolean giveBackLeftover(String sessionId, SessionJournal.Held held);
